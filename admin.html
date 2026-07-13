@@ -1,0 +1,250 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Admin — Chaussures Boris</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-auth-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+<style>
+  :root{
+    --navy:#0a192f; --navy-deep:#061021; --white:#ffffff;
+    --yellow:#ffcc00; --slate:#8fa1c2; --line: rgba(255,255,255,0.08);
+  }
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{background:var(--navy);color:var(--white);font-family:'Inter',sans-serif;min-height:100vh;}
+  h1,h2{font-family:'Space Grotesk',sans-serif;font-weight:600;}
+  .wrap{max-width:640px;margin:0 auto;padding:24px 20px;}
+
+  input,textarea{
+    width:100%;background:var(--navy-deep);border:1px solid var(--line);color:var(--white);
+    font-family:'Inter',sans-serif;font-size:14.5px;padding:11px 13px;border-radius:8px;margin-bottom:12px;
+  }
+  input:focus,textarea:focus{outline:none;border-color:var(--yellow);}
+  label{font-size:12.5px;color:var(--slate);display:block;margin-bottom:4px;}
+  button{
+    background:var(--yellow);color:var(--navy-deep);border:none;font-family:'Space Grotesk',sans-serif;
+    font-weight:600;font-size:14.5px;padding:12px 18px;border-radius:8px;cursor:pointer;
+  }
+  button.secondary{background:transparent;border:1px solid var(--line);color:var(--slate);}
+  button.danger{background:transparent;border:1px solid #ff6b6b;color:#ff6b6b;}
+
+  #loginBox{max-width:340px;margin:80px auto;}
+  #loginBox h2{margin-bottom:18px;text-align:center;}
+  .error-msg{color:#ff6b6b;font-size:13px;margin-bottom:10px;display:none;}
+
+  #adminPanel{display:none;}
+  .top-row{display:flex;justify-content:space-between;align-items:center;margin-bottom:24px;}
+
+  .product-form{background:var(--navy-deep);border:1px solid var(--line);border-radius:12px;padding:20px;margin-bottom:28px;}
+  .product-form h3{margin-bottom:14px;font-size:16px;}
+
+  .product-list{display:flex;flex-direction:column;gap:10px;}
+  .product-row{
+    background:var(--navy-deep);border:1px solid var(--line);border-radius:10px;
+    padding:12px 14px;display:flex;gap:12px;align-items:center;
+  }
+  .product-row img{width:52px;height:52px;object-fit:cover;border-radius:6px;background:#111;flex-shrink:0;}
+  .product-row .info{flex:1;min-width:0;}
+  .product-row .info strong{display:block;font-size:14px;}
+  .product-row .info span{font-size:12.5px;color:var(--slate);}
+  .product-row .actions{display:flex;gap:6px;flex-shrink:0;}
+  .product-row .actions button{padding:7px 10px;font-size:12.5px;}
+
+  .status-msg{font-size:13px;color:var(--slate);margin-top:8px;}
+  .status-msg.ok{color:#25D366;}
+  .status-msg.err{color:#ff6b6b;}
+</style>
+</head>
+<body>
+
+<div id="loginBox" class="wrap">
+  <h2>Connexion — Boris</h2>
+  <div class="error-msg" id="loginError"></div>
+  <label>E-mail</label>
+  <input type="email" id="loginEmail" placeholder="ton-email@exemple.com">
+  <label>Mot de passe</label>
+  <input type="password" id="loginPassword" placeholder="••••••••">
+  <button id="loginBtn" style="width:100%">Se connecter</button>
+</div>
+
+<div id="adminPanel" class="wrap">
+  <div class="top-row">
+    <h1>Mes produits</h1>
+    <button class="secondary" id="logoutBtn">Se déconnecter</button>
+  </div>
+
+  <div class="product-form">
+    <h3 id="formTitle">Ajouter un produit</h3>
+    <input type="hidden" id="editId">
+    <label>Nom du produit</label>
+    <input type="text" id="fNom" placeholder="Ex: Sneaker classique noire">
+    <label>Prix (FCFA)</label>
+    <input type="number" id="fPrix" placeholder="Ex: 15000">
+    <label>Pointures disponibles (séparées par des virgules)</label>
+    <input type="text" id="fPointures" placeholder="Ex: 40, 41, 42, 43">
+    <label>Stock (nombre de paires)</label>
+    <input type="number" id="fStock" placeholder="Ex: 12">
+    <label>Lien de l'image (héberge-la sur imgur.com ou similaire, colle le lien ici)</label>
+    <input type="text" id="fImage" placeholder="https://...">
+    <button id="saveBtn">Enregistrer le produit</button>
+    <button class="secondary" id="cancelEditBtn" style="display:none;margin-left:8px;">Annuler</button>
+    <div class="status-msg" id="formStatus"></div>
+  </div>
+
+  <div class="product-list" id="productList"></div>
+</div>
+
+<script>
+  // ===================== CONFIGURATION =====================
+  const firebaseConfig = {
+    apiKey: "AIzaSyBTzkf6fN9hBO-MAzhvUQ1AKCqrfsE3L4s",
+    authDomain: "jeannecrypt.firebaseapp.com",
+    projectId: "jeannecrypt"
+  };
+  // ============================================================
+
+  firebase.initializeApp(firebaseConfig);
+  const auth = firebase.auth();
+  const db = firebase.firestore();
+
+  const loginBox = document.getElementById('loginBox');
+  const adminPanel = document.getElementById('adminPanel');
+  const loginError = document.getElementById('loginError');
+
+  document.getElementById('loginBtn').addEventListener('click', () => {
+    const email = document.getElementById('loginEmail').value.trim();
+    const password = document.getElementById('loginPassword').value;
+    loginError.style.display = 'none';
+    auth.signInWithEmailAndPassword(email, password).catch(err => {
+      loginError.textContent = "Connexion échouée : e-mail ou mot de passe incorrect.";
+      loginError.style.display = 'block';
+    });
+  });
+
+  document.getElementById('logoutBtn').addEventListener('click', () => auth.signOut());
+
+  auth.onAuthStateChanged(user => {
+    if(user){
+      loginBox.style.display = 'none';
+      adminPanel.style.display = 'block';
+      loadProducts();
+    } else {
+      loginBox.style.display = 'block';
+      adminPanel.style.display = 'none';
+    }
+  });
+
+  // ---------- Gestion des produits ----------
+  const productList = document.getElementById('productList');
+  const formStatus = document.getElementById('formStatus');
+  const editIdField = document.getElementById('editId');
+  const formTitle = document.getElementById('formTitle');
+  const cancelEditBtn = document.getElementById('cancelEditBtn');
+
+  function clearForm(){
+    editIdField.value = '';
+    document.getElementById('fNom').value = '';
+    document.getElementById('fPrix').value = '';
+    document.getElementById('fPointures').value = '';
+    document.getElementById('fStock').value = '';
+    document.getElementById('fImage').value = '';
+    formTitle.textContent = 'Ajouter un produit';
+    cancelEditBtn.style.display = 'none';
+  }
+
+  cancelEditBtn.addEventListener('click', clearForm);
+
+  document.getElementById('saveBtn').addEventListener('click', () => {
+    const nom = document.getElementById('fNom').value.trim();
+    const prix = Number(document.getElementById('fPrix').value);
+    const pointures = document.getElementById('fPointures').value.split(',').map(s => s.trim()).filter(Boolean);
+    const stock = Number(document.getElementById('fStock').value) || 0;
+    const image = document.getElementById('fImage').value.trim();
+
+    if(!nom || !prix){
+      formStatus.textContent = "Le nom et le prix sont obligatoires.";
+      formStatus.className = 'status-msg err';
+      return;
+    }
+
+    const data = { nom, prix, pointures, stock, image };
+    const editId = editIdField.value;
+    const promise = editId
+      ? db.collection('produits').doc(editId).update(data)
+      : db.collection('produits').add(data);
+
+    promise.then(() => {
+      formStatus.textContent = "✓ Produit enregistré.";
+      formStatus.className = 'status-msg ok';
+      clearForm();
+      loadProducts();
+    }).catch(err => {
+      formStatus.textContent = "Erreur : " + err.message;
+      formStatus.className = 'status-msg err';
+    });
+  });
+
+  function loadProducts(){
+    productList.innerHTML = '<div class="status-msg">Chargement...</div>';
+    db.collection('produits').get().then(snapshot => {
+      productList.innerHTML = '';
+      if(snapshot.empty){
+        productList.innerHTML = '<div class="status-msg">Aucun produit pour l\'instant.</div>';
+        return;
+      }
+      snapshot.forEach(doc => {
+        const p = doc.data();
+        const row = document.createElement('div');
+        row.className = 'product-row';
+        row.innerHTML = `
+          <img src="${p.image || ''}" onerror="this.style.opacity=0.3">
+          <div class="info">
+            <strong>${p.nom}</strong>
+            <span>${p.prix} FCFA — Stock : ${p.stock ?? 0}</span>
+          </div>
+          <div class="actions">
+            <button class="secondary" data-edit="${doc.id}">Modifier</button>
+            <button class="danger" data-delete="${doc.id}">Supprimer</button>
+          </div>
+        `;
+        productList.appendChild(row);
+      });
+
+      productList.querySelectorAll('[data-edit]').forEach(btn => {
+        btn.addEventListener('click', () => editProduct(btn.dataset.edit));
+      });
+      productList.querySelectorAll('[data-delete]').forEach(btn => {
+        btn.addEventListener('click', () => deleteProduct(btn.dataset.delete));
+      });
+    });
+  }
+
+  function editProduct(id){
+    db.collection('produits').doc(id).get().then(doc => {
+      const p = doc.data();
+      editIdField.value = id;
+      document.getElementById('fNom').value = p.nom || '';
+      document.getElementById('fPrix').value = p.prix || '';
+      document.getElementById('fPointures').value = Array.isArray(p.pointures) ? p.pointures.join(', ') : '';
+      document.getElementById('fStock').value = p.stock || 0;
+      document.getElementById('fImage').value = p.image || '';
+      formTitle.textContent = 'Modifier le produit';
+      cancelEditBtn.style.display = 'inline-block';
+      window.scrollTo({top:0, behavior:'smooth'});
+    });
+  }
+
+  function deleteProduct(id){
+    if(!confirm('Supprimer ce produit ?')) return;
+    db.collection('produits').doc(id).delete().then(loadProducts);
+  }
+</script>
+
+</body>
+</html>

@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="fr">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Chaussures Boris — Catalogue</title>
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Space+Grotesk:wght@500;600;700&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-app-compat.js"></script>
+<script src="https://www.gstatic.com/firebasejs/10.12.2/firebase-firestore-compat.js"></script>
+
+<style>
+  :root{
+    --navy:#0a192f; --navy-deep:#061021; --white:#ffffff;
+    --yellow:#ffcc00; --slate:#8fa1c2; --line: rgba(255,255,255,0.08);
+  }
+  *{margin:0;padding:0;box-sizing:border-box;}
+  body{background:var(--navy);color:var(--white);font-family:'Inter',sans-serif;line-height:1.5;min-height:100vh;}
+  h1,h2{font-family:'Space Grotesk',sans-serif;font-weight:600;}
+  .wrap{max-width:960px;margin:0 auto;padding:0 20px;}
+
+  header{padding:20px 0;border-bottom:1px solid var(--line);text-align:center;}
+  header h1{font-size:20px;}
+  header span{color:var(--yellow);}
+
+  .grid{
+    display:grid;
+    grid-template-columns:repeat(auto-fill, minmax(220px, 1fr));
+    gap:18px;
+    padding:32px 0;
+  }
+  .card{
+    background:var(--navy-deep);
+    border:1px solid var(--line);
+    border-radius:12px;
+    overflow:hidden;
+    display:flex;
+    flex-direction:column;
+  }
+  .card img{width:100%;aspect-ratio:1;object-fit:cover;background:#111;}
+  .card-body{padding:14px;display:flex;flex-direction:column;gap:6px;flex:1;}
+  .card-body h3{font-size:15px;font-weight:600;}
+  .price{color:var(--yellow);font-family:'Space Grotesk',sans-serif;font-weight:700;font-size:17px;}
+  .stock{font-size:12px;color:var(--slate);}
+  .stock.low{color:#ff8a5c;}
+  .stock.out{color:#ff6b6b;}
+  .pointures{font-size:12px;color:var(--slate);}
+  .order-btn{
+    margin-top:auto;
+    background:var(--yellow);
+    color:var(--navy-deep);
+    border:none;
+    font-family:'Space Grotesk',sans-serif;
+    font-weight:600;
+    font-size:13.5px;
+    padding:10px;
+    border-radius:8px;
+    cursor:pointer;
+  }
+  .order-btn:disabled{opacity:.4;cursor:not-allowed;}
+
+  .empty, .loading{text-align:center;color:var(--slate);padding:60px 20px;}
+
+  footer{border-top:1px solid var(--line);padding:18px 0;text-align:center;font-size:12px;color:var(--slate);}
+  footer a{color:var(--yellow);text-decoration:none;}
+</style>
+</head>
+<body>
+
+<header>
+  <h1>Chaussures <span>Boris</span></h1>
+</header>
+
+<div class="wrap">
+  <div id="catalog" class="grid"><div class="loading">Chargement du catalogue...</div></div>
+</div>
+
+<footer>
+  <div class="wrap">Pour commander, cliquez sur un produit — ça ouvre WhatsApp directement.</div>
+</footer>
+
+<script>
+  // ===================== CONFIGURATION =====================
+  const firebaseConfig = {
+    apiKey: "AIzaSyBTzkf6fN9hBO-MAzhvUQ1AKCqrfsE3L4s",
+    authDomain: "jeannecrypt.firebaseapp.com",
+    projectId: "jeannecrypt"
+  };
+  const BORIS_WHATSAPP = "22677627970"; // format international, sans +
+  // ============================================================
+
+  firebase.initializeApp(firebaseConfig);
+  const db = firebase.firestore();
+
+  const catalogEl = document.getElementById('catalog');
+
+  function renderProduct(id, p){
+    const stock = Number(p.stock) || 0;
+    let stockClass = '', stockText = `${stock} en stock`;
+    if(stock === 0){ stockClass = 'out'; stockText = 'Rupture de stock'; }
+    else if(stock <= 3){ stockClass = 'low'; stockText = `Plus que ${stock} en stock`; }
+
+    const pointures = Array.isArray(p.pointures) ? p.pointures.join(', ') : (p.pointures || '');
+    const message = `Bonjour, je suis intéressé par : ${p.nom} (${p.prix} FCFA). Est-ce disponible ?`;
+    const waUrl = `https://wa.me/${BORIS_WHATSAPP}?text=${encodeURIComponent(message)}`;
+
+    const card = document.createElement('div');
+    card.className = 'card';
+    card.innerHTML = `
+      <img src="${p.image || ''}" alt="${p.nom || ''}" loading="lazy" onerror="this.style.opacity=0.3">
+      <div class="card-body">
+        <h3>${p.nom || 'Sans nom'}</h3>
+        <div class="price">${p.prix || 0} FCFA</div>
+        ${pointures ? `<div class="pointures">Pointures : ${pointures}</div>` : ''}
+        <div class="stock ${stockClass}">${stockText}</div>
+        <button class="order-btn" ${stock === 0 ? 'disabled' : ''} onclick="window.open('${waUrl}','_blank')">
+          ${stock === 0 ? 'Indisponible' : 'Commander sur WhatsApp'}
+        </button>
+      </div>
+    `;
+    catalogEl.appendChild(card);
+  }
+
+  db.collection('produits').get().then(snapshot => {
+    catalogEl.innerHTML = '';
+    if(snapshot.empty){
+      catalogEl.innerHTML = '<div class="empty">Aucun produit disponible pour le moment.</div>';
+      return;
+    }
+    snapshot.forEach(doc => renderProduct(doc.id, doc.data()));
+  }).catch(err => {
+    catalogEl.innerHTML = '<div class="empty">Erreur de chargement. Réessayez plus tard.</div>';
+    console.error(err);
+  });
+</script>
+
+</body>
+</html>
