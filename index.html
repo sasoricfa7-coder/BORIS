@@ -108,8 +108,11 @@
 
     const card = document.createElement('div');
     card.className = 'card';
+    const mediaHtml = p.video
+      ? `<video src="${p.video}" autoplay muted loop playsinline style="width:100%;aspect-ratio:1;object-fit:cover;background:#111;"></video>`
+      : `<img src="${p.image || ''}" alt="${p.nom || ''}" loading="lazy" onerror="this.style.opacity=0.3">`;
     card.innerHTML = `
-      <img src="${p.image || ''}" alt="${p.nom || ''}" loading="lazy" onerror="this.style.opacity=0.3">
+      ${mediaHtml}
       <div class="card-body">
         <h3>${p.nom || 'Sans nom'}</h3>
         <div class="price">${p.prix || 0} FCFA</div>
