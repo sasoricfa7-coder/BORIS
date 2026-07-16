@@ -69,8 +69,14 @@
   <label>E-mail</label>
   <input type="email" id="loginEmail" placeholder="ton-email@exemple.com">
   <label>Mot de passe</label>
-  <input type="password" id="loginPassword" placeholder="••••••••">
+  <input type="password" id="loginPassword" placeholder="•••••••• (au moins 6 caractères)">
+  <label style="display:flex;align-items:center;gap:8px;margin-bottom:14px;">
+    <input type="checkbox" id="firstTimeCheck" style="width:auto;margin:0;">
+    <span style="font-size:13px;color:var(--slate);">C'est ma première connexion (créer mon compte)</span>
+  </label>
   <button id="loginBtn" style="width:100%">Se connecter</button>
+  <button class="secondary" id="forgotBtn" style="width:100%;margin-top:8px;">Mot de passe oublié ?</button>
+  <div class="status-msg" id="forgotStatus"></div>
 </div>
 
 <div id="adminPanel" class="wrap">
@@ -103,15 +109,18 @@
 <script>
   // ===================== CONFIGURATION =====================
   const firebaseConfig = {
-    apiKey: "AIzaSyBTzkf6fN9hBO-MAzhvUQ1AKCqrfsE3L4s",
-    authDomain: "jeannecrypt.firebaseapp.com",
-    projectId: "jeannecrypt"
+    apiKey: "AIzaSyB8qVgRCTn0B7Eg0hMQE3ZrNaBopizF_0M",
+    authDomain: "boris-boutique.firebaseapp.com",
+    projectId: "boris-boutique"
   };
   // ============================================================
 
   firebase.initializeApp(firebaseConfig);
   const auth = firebase.auth();
   const db = firebase.firestore();
+
+  // Redemande le mot de passe à chaque nouvelle ouverture du navigateur
+  auth.setPersistence(firebase.auth.Auth.Persistence.SESSION);
 
   const loginBox = document.getElementById('loginBox');
   const adminPanel = document.getElementById('adminPanel');
@@ -120,10 +129,45 @@
   document.getElementById('loginBtn').addEventListener('click', () => {
     const email = document.getElementById('loginEmail').value.trim();
     const password = document.getElementById('loginPassword').value;
+    const isFirstTime = document.getElementById('firstTimeCheck').checked;
     loginError.style.display = 'none';
-    auth.signInWithEmailAndPassword(email, password).catch(err => {
-      loginError.textContent = "Connexion échouée : e-mail ou mot de passe incorrect.";
+
+    if(!email || !password){
+      loginError.textContent = "Merci de remplir l'e-mail et le mot de passe.";
       loginError.style.display = 'block';
+      return;
+    }
+
+    const action = isFirstTime
+      ? auth.createUserWithEmailAndPassword(email, password)
+      : auth.signInWithEmailAndPassword(email, password);
+
+    action.catch(err => {
+      if(err.code === 'auth/email-already-in-use'){
+        loginError.textContent = "Ce compte existe déjà — décoche 'première connexion' et connecte-toi normalement.";
+      } else if(err.code === 'auth/weak-password'){
+        loginError.textContent = "Mot de passe trop court (6 caractères minimum).";
+      } else {
+        loginError.textContent = "Connexion échouée : e-mail ou mot de passe incorrect.";
+      }
+      loginError.style.display = 'block';
+    });
+  });
+
+  document.getElementById('forgotBtn').addEventListener('click', () => {
+    const email = document.getElementById('loginEmail').value.trim();
+    const statusEl = document.getElementById('forgotStatus');
+    if(!email){
+      statusEl.textContent = "Entre d'abord ton e-mail ci-dessus.";
+      statusEl.className = 'status-msg err';
+      return;
+    }
+    auth.sendPasswordResetEmail(email).then(() => {
+      statusEl.textContent = "✓ E-mail de réinitialisation envoyé — vérifie ta boîte mail.";
+      statusEl.className = 'status-msg ok';
+    }).catch(err => {
+      statusEl.textContent = "Erreur : " + err.message;
+      statusEl.className = 'status-msg err';
     });
   });
 
