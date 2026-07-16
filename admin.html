@@ -96,8 +96,22 @@
     <input type="text" id="fPointures" placeholder="Ex: 40, 41, 42, 43">
     <label>Stock (nombre de paires)</label>
     <input type="number" id="fStock" placeholder="Ex: 12">
-    <label>Lien de l'image (héberge-la sur imgur.com ou similaire, colle le lien ici)</label>
-    <input type="text" id="fImage" placeholder="https://...">
+    <label>Photo du produit</label>
+    <input type="file" id="fImageFile" accept="image/*" capture="environment">
+    <div id="imagePreviewWrap" style="display:none;margin-bottom:12px;">
+      <img id="imagePreview" style="width:100px;height:100px;object-fit:cover;border-radius:8px;">
+    </div>
+    <input type="hidden" id="fImage">
+
+    <label>Courte vidéo du produit (optionnelle, 10 secondes max, sans son)</label>
+    <div style="display:flex;gap:8px;margin-bottom:12px;">
+      <button type="button" class="secondary" id="startVideoBtn">🎥 Filmer</button>
+      <button type="button" class="danger" id="stopVideoBtn" style="display:none;">⏹ Arrêter</button>
+    </div>
+    <video id="videoPreviewLive" style="width:100%;max-width:240px;border-radius:8px;display:none;background:#000;" muted playsinline></video>
+    <video id="videoPreviewRecorded" style="width:100%;max-width:240px;border-radius:8px;display:none;background:#000;" controls muted></video>
+    <input type="hidden" id="fVideo">
+    <div class="status-msg" id="mediaStatus"></div>
     <button id="saveBtn">Enregistrer le produit</button>
     <button class="secondary" id="cancelEditBtn" style="display:none;margin-left:8px;">Annuler</button>
     <div class="status-msg" id="formStatus"></div>
@@ -113,7 +127,133 @@
     authDomain: "boris-boutique.firebaseapp.com",
     projectId: "boris-boutique"
   };
+  const MEDIA_WORKER_URL = "https://worker-boris-media.sasoricfa7-dev.workers.dev"; // à remplacer après déploiement
   // ============================================================
+
+  function fileToBase64(blob){
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(reader.result.split(',')[1]);
+      reader.onerror = reject;
+      reader.readAsDataURL(blob);
+    });
+  }
+
+  async function uploadMedia(filename, base64){
+    const res = await fetch(MEDIA_WORKER_URL, {
+      method: 'POST',
+      headers: {'Content-Type':'application/json'},
+      body: JSON.stringify({ filename, contentBase64: base64 })
+    });
+    const data = await res.json();
+    if(data.error) throw new Error(data.error);
+    return data.url;
+  }
+
+  // ---------- Photo : compression puis upload ----------
+  const mediaStatus = document.getElementById('mediaStatus');
+  document.getElementById('fImageFile').addEventListener('change', async (e) => {
+    const file = e.target.files[0];
+    if(!file) return;
+    mediaStatus.textContent = "Compression et envoi de la photo...";
+    mediaStatus.className = 'status-msg';
+
+    try{
+      const compressedBlob = await compressImage(file, 1200, 0.8);
+      const base64 = await fileToBase64(compressedBlob);
+      const url = await uploadMedia(`produit-${Date.now()}.jpg`, base64);
+      document.getElementById('fImage').value = url;
+      document.getElementById('imagePreview').src = url;
+      document.getElementById('imagePreviewWrap').style.display = 'block';
+      mediaStatus.textContent = "✓ Photo envoyée.";
+      mediaStatus.className = 'status-msg ok';
+    }catch(err){
+      mediaStatus.textContent = "Erreur envoi photo : " + err.message;
+      mediaStatus.className = 'status-msg err';
+    }
+  });
+
+  function compressImage(file, maxWidth, quality){
+    return new Promise((resolve, reject) => {
+      const img = new Image();
+      const reader = new FileReader();
+      reader.onload = (e) => { img.src = e.target.result; };
+      reader.onerror = reject;
+      img.onload = () => {
+        const scale = Math.min(1, maxWidth / img.width);
+        const canvas = document.createElement('canvas');
+        canvas.width = img.width * scale;
+        canvas.height = img.height * scale;
+        const ctx = canvas.getContext('2d');
+        ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+        canvas.toBlob(resolve, 'image/jpeg', quality);
+      };
+      img.onerror = reject;
+      reader.readAsDataURL(file);
+    });
+  }
+
+  // ---------- Vidéo : enregistrement 10s sans son, puis upload ----------
+  let mediaRecorder, recordedChunks = [], videoStream, autoStopTimer;
+  const liveVideo = document.getElementById('videoPreviewLive');
+  const recordedVideo = document.getElementById('videoPreviewRecorded');
+  const startBtn = document.getElementById('startVideoBtn');
+  const stopBtn = document.getElementById('stopVideoBtn');
+
+  startBtn.addEventListener('click', async () => {
+    try{
+      videoStream = await navigator.mediaDevices.getUserMedia({ video: true, audio: false });
+      liveVideo.srcObject = videoStream;
+      liveVideo.style.display = 'block';
+      recordedVideo.style.display = 'none';
+      await liveVideo.play();
+
+      recordedChunks = [];
+      mediaRecorder = new MediaRecorder(videoStream, { mimeType: 'video/webm' });
+      mediaRecorder.ondataavailable = (e) => { if(e.data.size > 0) recordedChunks.push(e.data); };
+      mediaRecorder.onstop = handleRecordingStop;
+      mediaRecorder.start();
+
+      startBtn.style.display = 'none';
+      stopBtn.style.display = 'inline-block';
+      mediaStatus.textContent = "Enregistrement en cours (10s max)...";
+      mediaStatus.className = 'status-msg';
+
+      autoStopTimer = setTimeout(() => stopRecording(), 10000);
+    }catch(err){
+      mediaStatus.textContent = "Impossible d'accéder à la caméra : " + err.message;
+      mediaStatus.className = 'status-msg err';
+    }
+  });
+
+  stopBtn.addEventListener('click', stopRecording);
+
+  function stopRecording(){
+    clearTimeout(autoStopTimer);
+    if(mediaRecorder && mediaRecorder.state !== 'inactive') mediaRecorder.stop();
+    if(videoStream) videoStream.getTracks().forEach(t => t.stop());
+    startBtn.style.display = 'inline-block';
+    stopBtn.style.display = 'none';
+    liveVideo.style.display = 'none';
+  }
+
+  async function handleRecordingStop(){
+    const blob = new Blob(recordedChunks, { type: 'video/webm' });
+    recordedVideo.src = URL.createObjectURL(blob);
+    recordedVideo.style.display = 'block';
+
+    mediaStatus.textContent = "Envoi de la vidéo...";
+    try{
+      const base64 = await fileToBase64(blob);
+      const url = await uploadMedia(`produit-${Date.now()}.webm`, base64);
+      document.getElementById('fVideo').value = url;
+      mediaStatus.textContent = "✓ Vidéo envoyée.";
+      mediaStatus.className = 'status-msg ok';
+    }catch(err){
+      mediaStatus.textContent = "Erreur envoi vidéo : " + err.message;
+      mediaStatus.className = 'status-msg err';
+    }
+  }
 
   firebase.initializeApp(firebaseConfig);
   const auth = firebase.auth();
@@ -198,6 +338,10 @@
     document.getElementById('fPointures').value = '';
     document.getElementById('fStock').value = '';
     document.getElementById('fImage').value = '';
+    document.getElementById('fVideo').value = '';
+    document.getElementById('imagePreviewWrap').style.display = 'none';
+    document.getElementById('videoPreviewRecorded').style.display = 'none';
+    document.getElementById('fImageFile').value = '';
     formTitle.textContent = 'Ajouter un produit';
     cancelEditBtn.style.display = 'none';
   }
@@ -210,6 +354,7 @@
     const pointures = document.getElementById('fPointures').value.split(',').map(s => s.trim()).filter(Boolean);
     const stock = Number(document.getElementById('fStock').value) || 0;
     const image = document.getElementById('fImage').value.trim();
+    const video = document.getElementById('fVideo').value.trim();
 
     if(!nom || !prix){
       formStatus.textContent = "Le nom et le prix sont obligatoires.";
@@ -217,7 +362,7 @@
       return;
     }
 
-    const data = { nom, prix, pointures, stock, image };
+    const data = { nom, prix, pointures, stock, image, video };
     const editId = editIdField.value;
     const promise = editId
       ? db.collection('produits').doc(editId).update(data)
@@ -278,6 +423,16 @@
       document.getElementById('fPointures').value = Array.isArray(p.pointures) ? p.pointures.join(', ') : '';
       document.getElementById('fStock').value = p.stock || 0;
       document.getElementById('fImage').value = p.image || '';
+      document.getElementById('fVideo').value = p.video || '';
+      if(p.image){
+        document.getElementById('imagePreview').src = p.image;
+        document.getElementById('imagePreviewWrap').style.display = 'block';
+      }
+      if(p.video){
+        const rv = document.getElementById('videoPreviewRecorded');
+        rv.src = p.video;
+        rv.style.display = 'block';
+      }
       formTitle.textContent = 'Modifier le produit';
       cancelEditBtn.style.display = 'inline-block';
       window.scrollTo({top:0, behavior:'smooth'});
